@@ -1,0 +1,64 @@
+<!DOCTYPE html><html><head><meta charset="utf-8">
+<style>
+body{margin:0;font-family:Segoe UI,Arial,sans-serif;color:#1d2733}
+.bar{display:flex;gap:8px;align-items:center;margin:0 0 8px;flex-wrap:wrap;font-size:13px}
+select,button{font-size:14px;padding:6px 10px;border:1px solid #c5ced8;border-radius:5px;background:#fff}
+button{background:#e7ecf2;color:#14365d;border:0;cursor:pointer}
+.muted{color:#6b7a8a}
+canvas{width:100%;border:1px solid #ccd;cursor:crosshair;display:block}
+</style></head><body>
+<div class="bar"><select id="cls"><option value="title_block">Title block</option><option value="table">Table</option><option value="notes">Notes</option></select>
+<span class="muted">(type of the selected box / of a new box)</span><button id="delbox">Delete selected box</button><button id="resetbox">Reset boxes</button></div>
+<canvas id="cv"></canvas>
+<script>
+const $=id=>document.getElementById(id);
+function send(type,data){window.parent.postMessage(Object.assign({isStreamlitMessage:true,type:type},data),'*')}
+const CC={title_block:'#dc2828',table:'#285adc',notes:'#f08c14',drawing:'#1ea03c'}; const CW=1500;
+let st={run:null,rev:null}, regs=[], regs0=[], items=[], bg=null, sc=1, sel=-1, drag=null, imgW=1, imgH=1;
+const cv=$('cv'), cx=cv.getContext('2d');
+function emit(){send('streamlit:setComponentValue',{value:{run:st.run,regions:regs},dataType:'json'})}
+function fit(){send('streamlit:setFrameHeight',{height:cv.height*cv.getBoundingClientRect().width/cv.width+60})}
+function init(a){
+ st.run=a.run; st.rev=a.rev; imgW=a.size[0]; imgH=a.size[1]; sc=CW/imgW; cv.width=CW; cv.height=Math.round(imgH*sc);
+ regs=a.regions.map(g=>({cls:g.cls,box:g.box.slice()})); regs0=JSON.parse(JSON.stringify(regs)); sel=-1; items=a.items||[];
+ const im=new Image(); im.onload=()=>{bg=document.createElement('canvas'); bg.width=cv.width; bg.height=cv.height; bg.getContext('2d').drawImage(im,0,0,bg.width,bg.height); draw(); fit(); emit()}; im.src=a.image;
+}
+window.addEventListener('message',ev=>{ if(ev.data.type!=='streamlit:render') return; const a=ev.data.args;
+ if(a.run!==st.run) init(a); else if(a.rev!==st.rev){st.rev=a.rev; items=a.items||[]; draw()} });
+window.addEventListener('resize',fit);
+function draw(){
+ if(!bg) return; cx.drawImage(bg,0,0);
+ cx.lineWidth=1; items.forEach(it=>{const b=it.box; cx.strokeStyle=CC[it.cls]||'#000'; cx.strokeRect(Math.min(b[0],b[2])*sc,Math.min(b[1],b[3])*sc,Math.abs(b[2]-b[0])*sc,Math.abs(b[3]-b[1])*sc)});
+ regs.forEach((g,i)=>{const [x0,y0,x1,y1]=g.box.map(v=>v*sc); cx.fillStyle=CC[g.cls]+'2e'; cx.fillRect(x0,y0,x1-x0,y1-y0);
+  cx.strokeStyle=CC[g.cls]; cx.lineWidth=i==sel?5:3; cx.strokeRect(x0,y0,x1-x0,y1-y0);
+  if(i==sel){cx.fillStyle='#fff'; corners(g).forEach(c=>{cx.fillRect(c[0]*sc-7,c[1]*sc-7,14,14); cx.strokeRect(c[0]*sc-7,c[1]*sc-7,14,14)})}});
+ if(drag&&drag.mode=='new'){const b=drag.cur; cx.setLineDash([8,6]); cx.strokeStyle=CC[$('cls').value]; cx.lineWidth=3; cx.strokeRect(b[0]*sc,b[1]*sc,(b[2]-b[0])*sc,(b[3]-b[1])*sc); cx.setLineDash([])}
+}
+function corners(g){const [a,b,c,d]=g.box; return [[a,b],[c,b],[a,d],[c,d]]}
+function pos(e){const r=cv.getBoundingClientRect(); return [(e.clientX-r.left)*cv.width/r.width/sc,(e.clientY-r.top)*cv.height/r.height/sc]}
+cv.onmousedown=e=>{
+ const p=pos(e), tol=14/sc*(cv.width/cv.getBoundingClientRect().width);
+ if(sel>=0){const cs=corners(regs[sel]); for(let k=0;k<4;k++) if(Math.abs(p[0]-cs[k][0])<tol&&Math.abs(p[1]-cs[k][1])<tol){drag={mode:'resize',k,p0:p};return}}
+ let hit=-1,ba=1e18; regs.forEach((g,i)=>{const b=g.box; if(p[0]>=b[0]&&p[0]<=b[2]&&p[1]>=b[1]&&p[1]<=b[3]){const a=(b[2]-b[0])*(b[3]-b[1]); if(a<=ba){ba=a;hit=i}}});
+ if(hit>=0){sel=hit; $('cls').value=regs[hit].cls; drag={mode:'move',p0:p,b0:regs[hit].box.slice()}}
+ else{sel=-1; drag={mode:'new',p0:p,cur:[p[0],p[1],p[0],p[1]]}}
+ draw();
+};
+cv.onmousemove=e=>{ if(!drag) return; const p=pos(e), g=regs[sel];
+ if(drag.mode=='move'){const dx=p[0]-drag.p0[0], dy=p[1]-drag.p0[1], b=drag.b0, w=b[2]-b[0], h=b[3]-b[1];
+  const x=Math.max(0,Math.min(imgW-w,b[0]+dx)), y=Math.max(0,Math.min(imgH-h,b[1]+dy)); g.box=[x,y,x+w,y+h].map(Math.round)}
+ else if(drag.mode=='resize'){const b=g.box; const x=Math.max(0,Math.min(imgW,p[0])), y=Math.max(0,Math.min(imgH,p[1]));
+  if(drag.k%2==0) b[0]=x; else b[2]=x; if(drag.k<2) b[1]=y; else b[3]=y}
+ else{drag.cur=[Math.min(drag.p0[0],p[0]),Math.min(drag.p0[1],p[1]),Math.max(drag.p0[0],p[0]),Math.max(drag.p0[1],p[1])]}
+ draw();
+};
+window.addEventListener('mouseup',()=>{ if(!drag) return;
+ if(drag.mode=='new'){const b=drag.cur.map(Math.round); if(b[2]-b[0]>40&&b[3]-b[1]>40){regs.push({cls:$('cls').value,box:b}); sel=regs.length-1}}
+ else if(drag.mode=='resize'){const b=regs[sel].box; regs[sel].box=[Math.min(b[0],b[2]),Math.min(b[1],b[3]),Math.max(b[0],b[2]),Math.max(b[1],b[3])].map(Math.round)}
+ drag=null; draw(); emit();
+});
+$('cls').onchange=()=>{ if(sel>=0){regs[sel].cls=$('cls').value; draw(); emit()} };
+$('delbox').onclick=()=>{ if(sel>=0){regs.splice(sel,1); sel=-1; draw(); emit()} };
+$('resetbox').onclick=()=>{ regs=JSON.parse(JSON.stringify(regs0)); sel=-1; draw(); emit() };
+send('streamlit:componentReady',{apiVersion:1});
+</script></body></html>

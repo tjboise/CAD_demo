@@ -8,3 +8,4 @@ ezdxf
 matplotlib
 pymupdf
 google-genai
+scipy
