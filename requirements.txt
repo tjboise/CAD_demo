@@ -1,0 +1,10 @@
+streamlit>=1.36
+numpy
+opencv-python-headless
+pillow
+scikit-image
+skan
+ezdxf
+matplotlib
+pymupdf
+google-genai
