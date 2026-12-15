@@ -39,10 +39,17 @@ table.stats td {border-bottom:1px solid #e3e8ee; padding:6px 8px} table.stats td
 label p {font-size:13px; color:#4a5a6a}
 </style><div class="hdr">Scanned drawing to DXF &ndash; demo</div>''', unsafe_allow_html=True)
 
-def secret_key():
-    try: k = st.secrets.get('GEMINI_API_KEY')
-    except Exception: k = None
-    return k or os.environ.get('GEMINI_API_KEY') or ''
+def secret(name):
+    try: v = st.secrets.get(name)
+    except Exception: v = None
+    return v or os.environ.get(name) or ''
+
+LABELS = {'gemini-2.5-flash': 'Gemini 2.5 Flash (API)', 'gemini-2.5-pro': 'Gemini 2.5 Pro (API)', 'llama4': 'Llama 4 Scout (own server)'}
+def available_models():
+    """Gemini needs a key; Llama 4 needs the address of the research team's server. Models without their secret are not offered."""
+    out = [m for m in config.MODELS if m.startswith('gemini')] if secret('GEMINI_API_KEY') else []
+    if secret('LLAMA_URL'): out.insert(0, 'llama4')
+    return out
 
 S = st.session_state
 S.setdefault('job', None)
@@ -58,7 +65,9 @@ def pdf_to_gray(path_or_bytes):
     return np.frombuffer(pix.samples, np.uint8).reshape(pix.h, pix.w).copy()
 
 def backend(model, key):
-    cfg = dict(config.MODELS[model]); cfg['api_key'] = key
+    cfg = dict(config.MODELS[model])
+    if model == 'llama4': cfg.update(base_url=secret('LLAMA_URL'), model=secret('LLAMA_MODEL') or cfg['model'], api_key=secret('LLAMA_API_KEY'), timeout=900)
+    else: cfg['api_key'] = key
     return make_backend(cfg)
 
 def finish(job, regs, threads, key):
@@ -111,13 +120,17 @@ with left:
         elif thumb and os.path.exists(thumb): st.image(thumb)
     with st.container(border=True):
         st.markdown('<div class="h2">2. Select the model</div>', unsafe_allow_html=True)
-        key = secret_key()
-        model = st.selectbox('Model', list(config.MODELS), label_visibility='collapsed', format_func=lambda m: {'gemini-2.5-flash': 'Gemini 2.5 Flash (API)', 'gemini-2.5-pro': 'Gemini 2.5 Pro (API)'}.get(m, m))
-        if not key: key = st.text_input('Gemini API key (kept in this session only)', type='password')
+        models = available_models(); key = secret('GEMINI_API_KEY')
+        if models:
+            model = st.selectbox('Model', models, label_visibility='collapsed', format_func=lambda m: LABELS.get(m, m))
+        else:
+            model = st.selectbox('Model', [m for m in config.MODELS if m.startswith('gemini')], label_visibility='collapsed', format_func=lambda m: LABELS.get(m, m))
+            key = st.text_input('Gemini API key (kept in this session only)', type='password')
+        ready = bool(key) if model.startswith('gemini') else True
         threads = st.number_input('Parallel requests', 1, 8, 4)
-        st.markdown('<div class="muted">Gemini uses a paid API and takes under a minute per sheet.</div>', unsafe_allow_html=True)
+        st.markdown('<div class="muted">Llama 4 runs on the research team\'s own device and takes several minutes per sheet. Gemini uses a paid API and takes under a minute.</div>', unsafe_allow_html=True)
         review = st.checkbox('Let me adjust the boxes before the text is read', value=True)
-        run = st.button('Run the agents', type='primary', use_container_width=True, disabled=not key)
+        run = st.button('Run the agents', type='primary', use_container_width=True, disabled=not ready)
 
 if run:
     try:
@@ -148,7 +161,7 @@ with right:
             H, W = job['gray'].shape
             val = editor(run=job['id'], rev=job['rev'], image=to_png_b64(job['gray']), size=[W, H], regions=job['regions'], items=job['items'] if job['result'] else [], key='editor', default=None)
             cur = val['regions'] if val and val.get('run') == job['id'] else job['regions']
-            again = st.button('Run Text and CAD agents again with these boxes' if job['result'] else 'Run Text and CAD agents with these boxes', type='primary', disabled=not (key and cur))
+            again = st.button('Run Text and CAD agents again with these boxes' if job['result'] else 'Run Text and CAD agents with these boxes', type='primary', disabled=not (ready and cur))
             if again:
                 try:
                     finish(job, [dict(cls=g['cls'], box=[int(v) for v in g['box']]) for g in cur if g['box'][2] - g['box'][0] >= 20 and g['box'][3] - g['box'][1] >= 20], int(threads), key)
@@ -178,4 +191,4 @@ with right:
                     st.markdown('<table class="stats" style="max-width:460px">' + ''.join(f'<tr><td>{x}</td><td>{y}</td></tr>' for x, y in rows) + '</table>', unsafe_allow_html=True)
                     st.markdown('<div class="muted">The total score also gives 40% to the benchmark\'s nine layers and 15% to dimension objects. Our file has neither, so the total is low even when the lines are right; read the geometry and text rows.</div>', unsafe_allow_html=True)
     else:
-        st.info('Select a drawing on the left and press "Run the agents".' + ('' if key else ' Type your Gemini API key first.'))
+        st.info('Select a drawing on the left and press "Run the agents".' + ('' if ready else ' Type your Gemini API key first.'))

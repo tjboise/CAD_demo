@@ -25,7 +25,7 @@ class OpenAICompat(Backend):
     def __init__(self, cfg):
         super().__init__(cfg)
         from openai import OpenAI
-        self.client = OpenAI(base_url=cfg['base_url'], api_key=os.environ.get(cfg.get('api_key_env', 'LLM_API_KEY'), 'EMPTY'),
+        self.client = OpenAI(base_url=cfg['base_url'], api_key=cfg.get('api_key') or os.environ.get(cfg.get('api_key_env', 'LLM_API_KEY'), 'EMPTY'),
                              timeout=cfg.get('timeout', 900))
         self.model = cfg['model']
     def chat(self, image, prompt, max_tokens, schema=None):      # schema: only Gemini uses it
