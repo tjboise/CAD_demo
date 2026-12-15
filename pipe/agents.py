@@ -288,6 +288,22 @@ def diagonal_pieces(ti, angles=(-60, -45, -30, 30, 45, 60), reach=25):
             m = (lab[y:y + h, x:x + w] == i); work[y:y + h, x:x + w][m] = 0
     return out, work
 
+def join_rows(boxes, ratio=0.8, max_w=900):
+    """Pieces of one line of writing that are further apart than a small smear reaches (the characters of a title are wide, so their gaps are wide):
+    two pieces on the same row, of about the same height, with a gap smaller than ratio x their height are one piece."""
+    boxes = sorted([list(b) for b in boxes], key=lambda b: b[0]); merged = True
+    while merged:
+        merged = False
+        for i in range(len(boxes)):
+            for j in range(len(boxes)):
+                if i == j: continue
+                a, b = boxes[i], boxes[j]; ha, hb = a[3] - a[1], b[3] - b[1]
+                oy = min(a[3], b[3]) - max(a[1], b[1]); gap = b[0] - a[2]
+                if 0 <= gap <= ratio * max(ha, hb) and oy >= 0.7 * min(ha, hb) and 0.6 <= ha / hb <= 1.7 and max(a[2], b[2]) - min(a[0], b[0]) <= max_w and max(ha, hb) >= 14:
+                    boxes[i] = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]; del boxes[j]; merged = True; break
+            if merged: break
+    return boxes
+
 def drawing_blobs(ti, regions):
     """Pieces of text in the drawing regions: [(box, vertical)]. Places that belong to a table, notes or title block are left to those."""
     draw = [g['box'] for g in regions if g['cls'] == 'drawing']
@@ -300,7 +316,7 @@ def drawing_blobs(ti, regions):
         cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
         return any(r[0] <= cx <= r[2] and r[1] <= cy <= r[3] for r in boxes)
     diag, ti = diagonal_pieces(ti)
-    H_ = [b for b in text_blobs(ti, False).tolist() if b[3] - b[1] <= 120 and b[2] - b[0] <= 900]
+    H_ = join_rows([b for b in text_blobs(ti, False).tolist() if b[3] - b[1] <= 120 and b[2] - b[0] <= 900])
     V_ = [b for b in text_blobs(ti, True, gap=30).tolist() if (b[3] - b[1]) > 1.5 * (b[2] - b[0]) and b[3] - b[1] <= 500]
     # a tall group of ink is vertical writing when what lies in it are single letters (not a horizontal word)
     drop = set(); keepV = []
@@ -649,12 +665,27 @@ def snap_to_blobs(items, ti):
         res[k] = dict(it, box=[round(float(v), 1) for v in B[best]])
     return [res[k] for k in sorted(res)]
 
-def text_ink(gray, line_len=50):
-    """Dark pixels that are not part of long straight lines (what is left is mostly text, dots and small symbols)."""
+_TI_CACHE = {}
+def _line_kernel(length, angle):
+    k = np.zeros((length, length), np.uint8); c = length // 2
+    dx, dy = np.cos(np.radians(angle)) * c, -np.sin(np.radians(angle)) * c
+    cv2.line(k, (int(round(c - dx)), int(round(c - dy))), (int(round(c + dx)), int(round(c + dy))), 1, 1)
+    return k
+
+def text_ink(gray, line_len=50, diag_len=60):
+    """Dark pixels that are not part of long straight lines (what is left is mostly text, dots and small symbols).
+    Long slanted lines (slopes, leaders, hatching) are taken out as well, so that a text that touches one is not joined to it."""
+    key = (gray.__array_interface__['data'][0], gray.shape, line_len, diag_len)
+    if key in _TI_CACHE: return _TI_CACHE[key]
     ink = (gray < 140).astype(np.uint8)
     lines = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (line_len, 1)))
     lines |= cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, line_len)))
-    return ink & (1 - cv2.dilate(lines, np.ones((3, 3), np.uint8)))
+    if diag_len:
+        for ang in list(range(5, 90, 5)) + list(range(-85, 0, 5)):
+            lines |= cv2.morphologyEx(ink, cv2.MORPH_OPEN, _line_kernel(diag_len, ang))
+    out = ink & (1 - cv2.dilate(lines, np.ones((3, 3), np.uint8)))
+    _TI_CACHE.clear(); _TI_CACHE[key] = out
+    return out
 
 def snap_box(ti, box, pad=6, min_px=12):
     """Check a model box against the ink: no text ink in it -> None (wrong place); otherwise tighten the box around the ink."""

@@ -14,7 +14,7 @@ def vectorize(gray, text_items, pad=3):
     er = bw.copy()
     if text_items:
         H, W = gray.shape
-        strokes = cv2.dilate(agents.text_ink(gray, line_len=80), np.ones((3, 3), np.uint8))   # ink that is not part of a long straight line
+        strokes = cv2.dilate(agents.text_ink(gray, line_len=80, diag_len=0), np.ones((3, 3), np.uint8))   # ink that is not part of a long straight line
         for it in text_items:
             if 'poly' in it:                                # slanted writing: only its own strokes inside its slanted rectangle
                 m = np.zeros(gray.shape, np.uint8); cv2.fillPoly(m, [np.array(it['poly'], np.int32)], 1); m = cv2.dilate(m, np.ones((2 * pad + 1, 2 * pad + 1), np.uint8))
