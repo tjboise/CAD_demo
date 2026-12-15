@@ -7,6 +7,16 @@ import ezdxf
 import render as R
 import score as SC
 
+# A machine without system fonts (a cloud server) has only the font in ccb/fonts. Any font that a drawing asks for and that is not there is drawn with it.
+from ezdxf.fonts import font_manager as _fmod
+_orig_get = _fmod.FontCache.get
+def _get_with_default(self, font_name, fallback):
+    try: return _orig_get(self, font_name, fallback)
+    except _fmod.FontNotFoundError:
+        if 'stfangso.ttf' in self._cache: return self._cache['stfangso.ttf']
+        raise
+_fmod.FontCache.get = _get_with_default
+
 DATA = os.path.join(HERE, 'data')
 FONT_CODE = re.compile(r'\\[fF][^;]*;')       # fonts switched inside a text that this machine may not have are dropped
 
